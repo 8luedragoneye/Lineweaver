@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "bpm": 96,
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Upper",
+      "color": "#e07a5f",
+      "muted": false,
+      "solo": false,
+      "notes": [
+        { "id": "u1", "pitch": 72, "start": 0, "duration": 1, "velocity": 0.75 },
+        { "id": "u2", "pitch": 74, "start": 1, "duration": 1, "velocity": 0.75 },
+        { "id": "u3", "pitch": 76, "start": 2, "duration": 1, "velocity": 0.8 },
+        { "id": "u4", "pitch": 77, "start": 3, "duration": 1, "velocity": 0.75 },
+        { "id": "u5", "pitch": 79, "start": 4, "duration": 2, "velocity": 0.85 },
+        { "id": "u6", "pitch": 76, "start": 6, "duration": 1, "velocity": 0.7 },
+        { "id": "u7", "pitch": 72, "start": 7, "duration": 1, "velocity": 0.7 }
+      ]
+    },
+    {
+      "id": "t2",
+      "name": "Middle",
+      "color": "#3d405b",
+      "muted": false,
+      "solo": false,
+      "notes": [
+        { "id": "m1", "pitch": 64, "start": 0, "duration": 2, "velocity": 0.65 },
+        { "id": "m2", "pitch": 65, "start": 2, "duration": 2, "velocity": 0.65 },
+        { "id": "m3", "pitch": 67, "start": 4, "duration": 2, "velocity": 0.7 },
+        { "id": "m4", "pitch": 64, "start": 6, "duration": 2, "velocity": 0.65 }
+      ]
+    },
+    {
+      "id": "t3",
+      "name": "Bass",
+      "color": "#81b29a",
+      "muted": false,
+      "solo": false,
+      "notes": [
+        { "id": "b1", "pitch": 48, "start": 0, "duration": 2, "velocity": 0.9 },
+        { "id": "b2", "pitch": 45, "start": 2, "duration": 2, "velocity": 0.85 },
+        { "id": "b3", "pitch": 43, "start": 4, "duration": 2, "velocity": 0.9 },
+        { "id": "b4", "pitch": 48, "start": 6, "duration": 2, "velocity": 0.85 }
+      ]
+    }
+  ]
+}
