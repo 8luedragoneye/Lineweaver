@@ -1,38 +1,40 @@
-import { useEffect } from 'react'
-import { FileMenu } from './components/FileMenu'
-import { Transport } from './components/Transport'
-import { TrackList } from './components/TrackList'
-import { PianoRoll } from './components/PianoRoll'
-import { AiPanel } from './components/AiPanel'
+import { useEffect, useState } from 'react'
+import { NavBar } from './components/NavBar'
+import { LinesPage } from './pages/LinesPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { usePieceStore } from './store/pieceStore'
 import './App.css'
 
+type Page = 'lines' | 'settings'
+
+function readPage(): Page {
+  return location.hash.replace(/^#\/?/, '') === 'settings' ? 'settings' : 'lines'
+}
+
 export default function App() {
   const syncAudio = usePieceStore((s) => s.syncAudio)
+  const [page, setPage] = useState<Page>(readPage)
 
   useEffect(() => {
     syncAudio()
   }, [syncAudio])
 
+  useEffect(() => {
+    const onHash = () => setPage(readPage())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const go = (next: Page) => {
+    const hash = next === 'settings' ? '#/settings' : '#/'
+    if (location.hash !== hash) location.hash = hash
+    else setPage(next)
+  }
+
   return (
     <div className="app">
-      <header className="app-header">
-        <div className="brand">
-          <h1>Lineweaver</h1>
-          <p>Independent lines — see, hear, shape, send to AI</p>
-        </div>
-        <FileMenu />
-        <Transport />
-      </header>
-      <main className="app-main">
-        <section className="app-roll">
-          <PianoRoll />
-        </section>
-        <aside className="app-side">
-          <TrackList />
-          <AiPanel />
-        </aside>
-      </main>
+      {page === 'settings' ? <SettingsPage /> : <LinesPage />}
+      <NavBar page={page} onGo={go} />
     </div>
   )
 }

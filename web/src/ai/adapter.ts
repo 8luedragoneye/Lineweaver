@@ -1,5 +1,5 @@
 import type { Piece } from '../types/piece'
-import { parsePieceJson } from '../types/piece'
+import { parsePieceText } from '../types/piece'
 
 export interface AIEvolutionRequest {
   piece: Piece
@@ -19,11 +19,7 @@ export function exportForAI(piece: Piece, instruction: string): AIEvolutionReque
 }
 
 export function importFromAI(raw: string): Piece {
-  const trimmed = raw.trim()
-  // Allow fenced markdown responses from chat models
-  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
-  const jsonText = fence ? fence[1].trim() : trimmed
-  return parsePieceJson(jsonText)
+  return parsePieceText(raw)
 }
 
 export function buildClipboardPayload(piece: Piece, instruction: string, systemPrompt: string): string {

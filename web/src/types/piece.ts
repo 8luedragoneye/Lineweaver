@@ -140,6 +140,13 @@ export function parsePieceJson(text: string): Piece {
   return parsePiece(raw)
 }
 
+/** Parse piece JSON, including optional markdown fences. */
+export function parsePieceText(text: string): Piece {
+  const trimmed = text.trim()
+  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)
+  return parsePieceJson(fence ? fence[1].trim() : trimmed)
+}
+
 export function pieceLengthBeats(piece: Piece): number {
   let max = 4
   for (const track of piece.tracks) {
@@ -152,6 +159,44 @@ export function pieceLengthBeats(piece: Piece): number {
 
 export function createNoteId(): string {
   return `n-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function createTrackId(): string {
+  return `t-${Math.random().toString(36).slice(2, 10)}`
+}
+
+const LINE_COLORS = [
+  '#e07a5f',
+  '#81b29a',
+  '#3d405b',
+  '#f2cc8f',
+  '#9b5de5',
+  '#00bbf9',
+  '#f15bb5',
+  '#e9c46a',
+]
+
+export const MAX_TRACKS = 12
+
+export function createTrack(existing: Track[]): Track {
+  let n = existing.length + 1
+  while (existing.some((t) => t.name === `Line ${n}`)) n += 1
+  return {
+    id: createTrackId(),
+    name: `Line ${n}`,
+    color: LINE_COLORS[existing.length % LINE_COLORS.length],
+    muted: false,
+    solo: false,
+    notes: [],
+  }
+}
+
+export function pieceFromTrack(piece: Piece, track: Track): Piece {
+  return {
+    version: 1,
+    bpm: piece.bpm,
+    tracks: [structuredClone(track)],
+  }
 }
 
 export function clonePiece(piece: Piece): Piece {

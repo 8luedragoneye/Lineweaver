@@ -3,14 +3,37 @@ import demo from '../sample/demo.json'
 import {
   clonePiece,
   createNoteId,
+  createTrack,
+  MAX_TRACKS,
   parsePiece,
+  pieceLengthBeats,
   parsePieceJson,
   type Note,
   type Piece,
 } from '../types/piece'
-import { audioEngine } from '../audio/engine'
+import { normalizeCord, sameCord, type Cord } from '../audio/cord'
+import { audioEngine, type InstrumentId } from '../audio/engine'
 
 const STORAGE_KEY = 'lineweaver.piece'
+const INSTRUMENT_KEY = 'lineweaver.instrument'
+
+function loadInstrument(): InstrumentId {
+  try {
+    const saved = localStorage.getItem(INSTRUMENT_KEY)
+    if (saved === 'organ' || saved === 'piano') return saved
+  } catch {
+    // ignore
+  }
+  return 'organ'
+}
+
+function persistInstrument(instrument: InstrumentId): void {
+  try {
+    localStorage.setItem(INSTRUMENT_KEY, instrument)
+  } catch {
+    // ignore quota / private mode
+  }
+}
 
 function loadInitialPiece(): Piece {
   try {
@@ -35,12 +58,18 @@ type SelectedNote = { trackId: string; noteId: string } | null
 interface PieceState {
   piece: Piece
   loop: boolean
+  cord: Cord | null
+  instrument: InstrumentId
   isPlaying: boolean
   playheadBeats: number
   selected: SelectedNote
+  activeTrackId: string
   setPiece: (piece: Piece, opts?: { confirm?: boolean }) => boolean
+  setActiveTrackId: (trackId: string) => void
   setBpm: (bpm: number) => void
   setLoop: (loop: boolean) => void
+  setCord: (cord: Cord | null) => void
+  setInstrument: (instrument: InstrumentId) => Promise<void>
   setSelected: (selected: SelectedNote) => void
   setPlayheadBeats: (beats: number) => void
   setTrackMute: (trackId: string, muted: boolean) => void
@@ -55,7 +84,10 @@ interface PieceState {
   addNote: (trackId: string, note: Omit<Note, 'id'> & { id?: string }) => void
   deleteNote: (trackId: string, noteId: string) => void
   deleteSelected: () => void
+  addTrack: () => void
+  removeTrack: (trackId: string) => void
   play: () => Promise<void>
+  playTonesAt: (beat: number) => Promise<void>
   pause: () => void
   stop: () => void
   syncAudio: () => void
@@ -70,22 +102,33 @@ function withPiece(piece: Piece, mutate: (draft: Piece) => void): Piece {
 export const usePieceStore = create<PieceState>((set, get) => ({
   piece: loadInitialPiece(),
   loop: true,
+  cord: null,
+  instrument: loadInstrument(),
   isPlaying: false,
   playheadBeats: 0,
   selected: null,
+  activeTrackId: loadInitialPiece().tracks[0]?.id ?? '',
 
   syncAudio: () => {
-    const { piece, loop } = get()
+    const piece = get().piece
+    const cord = normalizeCord(get().cord, pieceLengthBeats(piece))
+    if (!sameCord(cord, get().cord)) set({ cord })
+    audioEngine.setCord(cord)
     audioEngine.loadPiece(piece)
-    audioEngine.setLoop(loop)
+    audioEngine.setLoop(get().loop)
   },
 
   setPiece: (piece) => {
-    set({ piece, selected: null })
+    const activeTrackId = piece.tracks.some((t) => t.id === get().activeTrackId)
+      ? get().activeTrackId
+      : (piece.tracks[0]?.id ?? '')
+    set({ piece, selected: null, activeTrackId })
     persist(piece)
     get().syncAudio()
     return true
   },
+
+  setActiveTrackId: (activeTrackId) => set({ activeTrackId }),
 
   setBpm: (bpm) => {
     const piece = withPiece(get().piece, (draft) => {
@@ -99,6 +142,34 @@ export const usePieceStore = create<PieceState>((set, get) => ({
   setLoop: (loop) => {
     set({ loop })
     audioEngine.setLoop(loop)
+  },
+
+  setCord: (cord) => {
+    const next = normalizeCord(cord, pieceLengthBeats(get().piece))
+    set({ cord: next })
+    audioEngine.setCord(next)
+    get().syncAudio()
+    if (!next) return
+    if (!get().isPlaying) {
+      audioEngine.seekBeats(next.start)
+      set({ playheadBeats: next.start })
+      return
+    }
+    audioEngine.placeForCord()
+    set({ playheadBeats: audioEngine.getPositionBeats() })
+  },
+
+  setInstrument: async (instrument) => {
+    const holding = audioEngine.isHolding()
+    set({ instrument })
+    persistInstrument(instrument)
+    await audioEngine.setInstrument(instrument)
+    if (holding) set({ isPlaying: false })
+    const applied = audioEngine.getInstrument()
+    if (applied !== instrument) {
+      set({ instrument: applied })
+      persistInstrument(applied)
+    }
   },
 
   setSelected: (selected) => set({ selected }),
@@ -190,10 +261,59 @@ export const usePieceStore = create<PieceState>((set, get) => ({
     get().deleteNote(selected.trackId, selected.noteId)
   },
 
+  addTrack: () => {
+    const { piece } = get()
+    if (piece.tracks.length >= MAX_TRACKS) return
+    const next = withPiece(piece, (draft) => {
+      draft.tracks.push(createTrack(draft.tracks))
+    })
+    const added = next.tracks[next.tracks.length - 1]
+    set({ piece: next, activeTrackId: added?.id ?? get().activeTrackId })
+    persist(next)
+    get().syncAudio()
+  },
+
+  removeTrack: (trackId) => {
+    const { piece, selected, activeTrackId } = get()
+    if (piece.tracks.length <= 1) return
+    if (!piece.tracks.some((t) => t.id === trackId)) return
+    const next = withPiece(piece, (draft) => {
+      draft.tracks = draft.tracks.filter((t) => t.id !== trackId)
+    })
+    const nextActive =
+      activeTrackId === trackId ? (next.tracks[0]?.id ?? '') : activeTrackId
+    set({
+      piece: next,
+      activeTrackId: nextActive,
+      selected: selected?.trackId === trackId ? null : selected,
+    })
+    persist(next)
+    get().syncAudio()
+  },
+
   play: async () => {
     get().syncAudio()
     await audioEngine.play()
     set({ isPlaying: true })
+  },
+
+  playTonesAt: async (beat) => {
+    const { piece } = get()
+    const anySolo = piece.tracks.some((track) => track.solo)
+    const byPitch = new Map<number, number>()
+    for (const track of piece.tracks) {
+      const sounds = anySolo ? track.solo : !track.muted
+      if (!sounds) continue
+      for (const note of track.notes) {
+        if (beat < note.start || beat > note.start + note.duration) continue
+        const previous = byPitch.get(note.pitch)
+        if (previous === undefined || note.velocity > previous) byPitch.set(note.pitch, note.velocity)
+      }
+    }
+    if (byPitch.size === 0) return
+    const notes = [...byPitch].map(([pitch, velocity]) => ({ pitch, velocity }))
+    await audioEngine.holdTones(notes, beat)
+    set({ isPlaying: true, playheadBeats: beat })
   },
 
   pause: () => {
@@ -203,8 +323,18 @@ export const usePieceStore = create<PieceState>((set, get) => ({
 
   stop: () => {
     audioEngine.stop()
-    set({ isPlaying: false, playheadBeats: 0 })
+    set({ isPlaying: false, playheadBeats: get().cord?.start ?? 0 })
   },
 }))
+
+audioEngine.setOnEnded(() => {
+  const { cord, playheadBeats } = usePieceStore.getState()
+  usePieceStore.setState({
+    isPlaying: false,
+    playheadBeats: cord?.end ?? playheadBeats,
+  })
+})
+
+void audioEngine.setInstrument(loadInstrument())
 
 export { STORAGE_KEY }
