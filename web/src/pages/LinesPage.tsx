@@ -1,4 +1,5 @@
 import { PianoRoll } from '../components/PianoRoll'
+import { SingButton } from '../components/SingButton'
 import { CordButton } from '../components/Transport'
 import { usePieceStore } from '../store/pieceStore'
 
@@ -14,6 +15,7 @@ export function LinesPage() {
     <div className="page page-lines">
       <PianoRoll />
       <div className="lines-tools">
+        <SingButton />
         {tracks.map((track) => (
           <button
             key={track.id}

@@ -1,4 +1,4 @@
-import { PlayButton } from './Transport'
+import { PlayButton, ResetButton } from './Transport'
 
 type Page = 'lines' | 'settings'
 
@@ -19,6 +19,7 @@ export function NavBar({
         Lines
       </button>
       <PlayButton className="nav-play" />
+      <ResetButton className="nav-reset" />
       <button
         type="button"
         className={page === 'settings' ? 'is-active' : undefined}

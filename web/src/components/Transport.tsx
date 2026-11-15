@@ -18,6 +18,15 @@ export function PlayButton({ className }: { className?: string }) {
   )
 }
 
+export function ResetButton({ className }: { className?: string }) {
+  const stop = usePieceStore((s) => s.stop)
+  return (
+    <button type="button" className={className} aria-label="Back to the start" onClick={stop}>
+      Reset
+    </button>
+  )
+}
+
 export function CordButton() {
   const cord = usePieceStore((s) => s.cord)
   const setCord = usePieceStore((s) => s.setCord)

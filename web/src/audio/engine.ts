@@ -8,7 +8,6 @@ export type InstrumentId = 'organ' | 'piano'
 type Voice = Tone.Sampler | OrganVoice
 
 const PIANO_BASE_URL = 'https://tonejs.github.io/audio/salamander/'
-const PIANO_RELEASE_URL = 'https://tambien.github.io/Piano/audio/'
 
 /** Keep a note off the audio clock's past so a late callback does not click. */
 const SCHEDULE_AHEAD = 0.05
@@ -125,14 +124,6 @@ function shapeVelocity(velocity: number): number {
   return Math.min(1, Math.max(0, shaped))
 }
 
-function pianoReleaseUrls(): Record<string, string> {
-  const urls: Record<string, string> = {}
-  for (let midi = 21; midi <= 108; midi++) {
-    urls[Tone.Frequency(midi, 'midi').toNote()] = `rel${midi - 20}.mp3`
-  }
-  return urls
-}
-
 function trackAudible(track: Track, anySolo: boolean): boolean {
   if (anySolo) return track.solo
   return !track.muted
@@ -162,9 +153,7 @@ class AudioEngine {
   })
   private organ: OrganVoice | null = null
   private piano: Tone.Sampler | null = null
-  private pianoRelease: Tone.Sampler | null = null
   private pianoLoading: Promise<Tone.Sampler> | null = null
-  private pianoReleaseLoading: Promise<Tone.Sampler | null> | null = null
   private instrument: InstrumentId = 'organ'
   private voiceGen = 0
   private loadedLengthBeats = 8
@@ -174,6 +163,10 @@ class AudioEngine {
   private cord: Cord | null = null
   private cordWatch = 0
   private onEnded: (() => void) | null = null
+  /** Beat clock for a sung take. Independent of the transport wrapping the piece. */
+  private take: { originBeat: number; audioTime: number } | null = null
+  /** While set, piece reloads must not replace the accompaniment for this take. */
+  private takeLock = false
   /** Beat whose tones are held until pause. Transport stays stopped. */
   private heldBeat: number | null = null
 
@@ -251,6 +244,11 @@ class AudioEngine {
   }
 
   getPositionBeats(): number {
+    if (this.take) {
+      const elapsed = Tone.now() - this.take.audioTime
+      if (elapsed <= 0) return this.take.originBeat
+      return this.take.originBeat + (elapsed * this.loadedBpm) / 60
+    }
     if (this.heldBeat != null) return this.heldBeat
     const beats = this.rawBeats()
     const transport = Tone.getTransport()
@@ -269,6 +267,7 @@ class AudioEngine {
 
   /** Limit playback to this span. Null plays the whole piece. */
   setCord(cord: Cord | null): void {
+    if (this.takeLock) return
     this.cord = cord
   }
 
@@ -277,6 +276,7 @@ class AudioEngine {
   }
 
   seekBeats(beats: number): void {
+    if (this.takeLock) return
     const beatSec = 60 / this.loadedBpm
     if (beatSec <= 0) return
     Tone.getTransport().seconds = Math.max(0, beats) * beatSec
@@ -284,6 +284,7 @@ class AudioEngine {
 
   /** Jump to the start of the cord when the playhead is outside it. */
   placeForCord(): void {
+    if (this.takeLock) return
     if (!this.cord) return
     const beats = this.rawBeats()
     if (beats < this.cord.start - 0.001 || beats >= this.cord.end - 0.001) {
@@ -291,7 +292,8 @@ class AudioEngine {
     }
   }
 
-  loadPiece(piece: Piece): void {
+  loadPiece(piece: Piece, opts?: { silentTrackId?: string; ignoreSolo?: boolean }): void {
+    if (this.takeLock) return
     this.disposeParts()
 
     const transport = Tone.getTransport()
@@ -306,11 +308,11 @@ class AudioEngine {
     transport.loopStart = windowStart * beatSec
     transport.loopEnd = windowEnd * beatSec
 
-    const anySolo = piece.tracks.some((t) => t.solo)
+    const anySolo = opts?.ignoreSolo ? false : piece.tracks.some((t) => t.solo)
     const cord = this.cord
 
     piece.tracks.forEach((track) => {
-      const audible = trackAudible(track, anySolo)
+      const audible = trackAudible(track, anySolo) && track.id !== opts?.silentTrackId
       const events: { time: number; pitch: number; duration: number; velocity: number }[] = []
       for (const note of track.notes) {
         let startBeat = note.start
@@ -337,9 +339,6 @@ class AudioEngine {
         const velocity = shapeVelocity(value.velocity)
         const name = Tone.Frequency(value.pitch, 'midi').toNote()
         voice.triggerAttackRelease(name, value.duration, when, velocity)
-        if (this.instrument === 'piano' && this.pianoRelease) {
-          this.pianoRelease.triggerAttack(name, when + value.duration, Math.min(1, velocity * 0.55))
-        }
       }, events)
 
       part.start(0)
@@ -347,7 +346,47 @@ class AudioEngine {
     })
   }
 
+  /**
+   * Play every line except the one being sung, starting at `startAt` on the audio clock.
+   * The sung line is written afterwards; it stays silent during the take.
+   */
+  beginTake(
+    piece: Piece,
+    silentTrackId: string,
+    fromBeat: number,
+    section: Cord | null,
+    startAt: number,
+  ): void {
+    this.heldBeat = null
+    this.releaseVoices()
+    this.stopCordWatch()
+    const transport = Tone.getTransport()
+    if (transport.state !== 'stopped') transport.stop()
+    this.cord = section
+    this.loadPiece(piece, { silentTrackId, ignoreSolo: true })
+    transport.loop = false
+    this.seekBeats(fromBeat)
+    this.take = { originBeat: fromBeat, audioTime: startAt }
+    this.takeLock = true
+    // A seek while stopped is not kept across a future start. Pass the position in.
+    const beatSec = 60 / this.loadedBpm
+    transport.start(startAt, fromBeat * beatSec)
+  }
+
+  /** Stop a sung take and release the transport back to normal playback. */
+  endTake(): void {
+    if (!this.takeLock) return
+    this.takeLock = false
+    this.take = null
+    this.stopCordWatch()
+    const transport = Tone.getTransport()
+    transport.cancel(0)
+    if (transport.state !== 'stopped') transport.stop()
+    this.releaseVoices()
+  }
+
   async play(): Promise<void> {
+    if (this.takeLock) return
     if (this.heldBeat != null) {
       this.heldBeat = null
       this.releaseVoices()
@@ -359,8 +398,26 @@ class AudioEngine {
     this.watchCordEnd()
   }
 
+  /**
+   * Start at `beats` now. A seek made while the transport is stopped is dropped
+   * on the next start, so the position has to be passed in.
+   */
+  playFrom(beats: number): void {
+    if (this.takeLock) return
+    this.heldBeat = null
+    this.releaseVoices()
+    this.stopCordWatch()
+    const transport = Tone.getTransport()
+    if (transport.state !== 'stopped') transport.stop()
+    const beatSec = 60 / this.loadedBpm
+    if (beatSec <= 0) return
+    transport.start(Tone.now(), Math.max(0, beats) * beatSec)
+    this.watchCordEnd()
+  }
+
   /** Hold these pitches until pause or stop. Replaces whatever was sounding. */
   async holdTones(notes: { pitch: number; velocity: number }[], beat: number): Promise<void> {
+    if (this.takeLock) return
     await this.ensureStarted()
     this.stopCordWatch()
     const transport = Tone.getTransport()
@@ -377,6 +434,7 @@ class AudioEngine {
   }
 
   pause(): void {
+    if (this.takeLock) return
     this.stopCordWatch()
     Tone.getTransport().pause()
     if (this.heldBeat != null) {
@@ -386,6 +444,10 @@ class AudioEngine {
   }
 
   stop(): void {
+    if (this.takeLock) {
+      this.endTake()
+      return
+    }
     this.heldBeat = null
     this.stopCordWatch()
     const transport = Tone.getTransport()
@@ -395,6 +457,7 @@ class AudioEngine {
   }
 
   setLoop(enabled: boolean): void {
+    if (this.takeLock) return
     Tone.getTransport().loop = enabled
     if (enabled) this.stopCordWatch()
     else if (Tone.getTransport().state === 'started') this.watchCordEnd()
@@ -408,7 +471,6 @@ class AudioEngine {
     Tone.getTransport().cancel()
     this.organ?.dispose()
     this.piano?.dispose()
-    this.pianoRelease?.dispose()
     this.chorus.dispose()
     this.eq.dispose()
     this.hallSend.dispose()
@@ -419,7 +481,6 @@ class AudioEngine {
     this.master.dispose()
     this.organ = null
     this.piano = null
-    this.pianoRelease = null
   }
 
   private ensureOrgan(): void {
@@ -431,7 +492,6 @@ class AudioEngine {
     if (this.piano) return this.piano
     if (!this.pianoLoading) {
       this.pianoLoading = loadPiano(this.eq)
-      this.ensurePianoRelease()
     }
     try {
       const sampler = await this.pianoLoading
@@ -447,24 +507,6 @@ class AudioEngine {
     }
   }
 
-  /** Damper noise. Optional: the piano still plays if these samples fail. */
-  private ensurePianoRelease(): void {
-    if (this.pianoRelease || this.pianoReleaseLoading) return
-    this.pianoReleaseLoading = loadPianoRelease(this.eq)
-      .then((sampler) => {
-        if (this.disposed) {
-          sampler.dispose()
-          return null
-        }
-        this.pianoRelease = sampler
-        return sampler
-      })
-      .catch(() => {
-        this.pianoReleaseLoading = null
-        return null
-      })
-  }
-
   private applyAmbience(): void {
     this.ambience.fade.value = this.instrument === 'organ' ? 0 : 1
   }
@@ -478,7 +520,6 @@ class AudioEngine {
   private releaseVoices(): void {
     this.organ?.releaseAll()
     this.piano?.releaseAll()
-    this.pianoRelease?.releaseAll()
   }
 
   /** Stop just after the cord when loop is off. Watches the clock, not a scheduled callback, so short cords are not cut by Tone's lookahead. */
@@ -541,38 +582,6 @@ function loadPiano(destination: Tone.ToneAudioNode): Promise<Tone.Sampler> {
       sampler.dispose()
       reject(new Error('Piano samples timed out'))
     }, 20000)
-  })
-}
-
-function loadPianoRelease(destination: Tone.ToneAudioNode): Promise<Tone.Sampler> {
-  return new Promise((resolve, reject) => {
-    let settled = false
-    const sampler = new Tone.Sampler({
-      urls: pianoReleaseUrls(),
-      baseUrl: PIANO_RELEASE_URL,
-      release: 0.35,
-      attack: 0.002,
-      onload: () => {
-        if (settled) return
-        settled = true
-        resolve(sampler)
-      },
-      onerror: (err) => {
-        if (settled) return
-        settled = true
-        sampler.dispose()
-        reject(err)
-      },
-    })
-    sampler.volume.value = -12
-    sampler.connect(destination)
-
-    window.setTimeout(() => {
-      if (settled) return
-      settled = true
-      sampler.dispose()
-      reject(new Error('Piano release samples timed out'))
-    }, 25000)
   })
 }
 

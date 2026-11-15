@@ -61,6 +61,34 @@ function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n))
 }
 
+/**
+ * Slide the score with the playhead when the song is wider than the screen.
+ * While playing, the marker stays about a third of the way across so the
+ * notes ahead stay visible. Otherwise only pull the marker back on screen
+ * when it actually moves, so editing somewhere else is left alone.
+ */
+function followPlayhead(
+  el: HTMLDivElement,
+  playheadBeats: number,
+  pxPerBeat: number,
+  playing: boolean,
+) {
+  const maxScroll = el.scrollWidth - el.clientWidth
+  if (maxScroll <= 1) return
+  const playheadX = KEY_W + playheadBeats * pxPerBeat
+  if (!playing) {
+    const margin = 32
+    const visible =
+      playheadX >= el.scrollLeft + margin &&
+      playheadX <= el.scrollLeft + el.clientWidth - margin
+    if (visible) return
+  }
+  const anchor = Math.min(el.clientWidth * 0.32, 320)
+  const target = clamp(playheadX - anchor, 0, maxScroll)
+  if (Math.abs(el.scrollLeft - target) < 1) return
+  el.scrollLeft = target
+}
+
 function quantize(value: number): number {
   return Math.round(value / QUANTIZE) * QUANTIZE
 }
@@ -126,6 +154,7 @@ export function PianoRoll() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
   const cordDragRef = useRef<CordDrag | null>(null)
+  const followedBeat = useRef<number | null>(null)
   const lastDown = useRef<{ t: number; x: number; y: number } | null>(null)
   const holdStamp = useRef(0)
   const [cordDraft, setCordDraft] = useState<Cord | null>(null)
@@ -278,6 +307,12 @@ export function PianoRoll() {
       if (ruler.height !== rulerH) ruler.height = rulerH
       ruler.style.width = `${width}px`
       ruler.style.height = `${HEADER_H}px`
+      const scroller = scrollRef.current
+      const beatMoved = followedBeat.current !== playheadBeats
+      followedBeat.current = playheadBeats
+      if (scroller && (isPlaying || beatMoved) && !dragRef.current && !cordDragRef.current) {
+        followPlayhead(scroller, playheadBeats, pxPerBeat, isPlaying)
+      }
       ruler.style.transform = `translateX(${-(scrollRef.current?.scrollLeft ?? 0)}px)`
       const r = ruler.getContext('2d')
       if (r) {
@@ -323,7 +358,7 @@ export function PianoRoll() {
     ctx.moveTo(phx, 0)
     ctx.lineTo(phx, height)
     ctx.stroke()
-  }, [piece, selected, playheadBeats, cord, cordDraft, width, height, lengthBeats, pitchMin, pitchMax, activeTrackId, pxPerBeat, noteH])
+  }, [piece, selected, playheadBeats, isPlaying, cord, cordDraft, width, height, lengthBeats, pitchMin, pitchMax, activeTrackId, pxPerBeat, noteH])
 
   useEffect(() => {
     draw()
