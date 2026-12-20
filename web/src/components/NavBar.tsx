@@ -1,6 +1,6 @@
 import { PlayButton, ResetButton } from './Transport'
 
-type Page = 'lines' | 'settings'
+type Page = 'lines' | 'predict' | 'settings'
 
 export function NavBar({
   page,
@@ -26,6 +26,13 @@ export function NavBar({
         onClick={() => onGo('settings')}
       >
         Settings
+      </button>
+      <button
+        type="button"
+        className={page === 'predict' ? 'is-active' : undefined}
+        onClick={() => onGo('predict')}
+      >
+        Predict
       </button>
     </nav>
   )
