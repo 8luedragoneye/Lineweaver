@@ -3,6 +3,7 @@ import { NavBar } from './components/NavBar'
 import { LinesPage } from './pages/LinesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { usePieceStore } from './store/pieceStore'
+import { usePredictionConfigStore } from './store/predictionConfigStore'
 import './App.css'
 
 type Page = 'lines' | 'settings'
@@ -13,6 +14,7 @@ function readPage(): Page {
 
 export default function App() {
   const syncAudio = usePieceStore((s) => s.syncAudio)
+  const predictionConfigError = usePredictionConfigStore((s) => s.loadError)
   const [page, setPage] = useState<Page>(readPage)
 
   useEffect(() => {
@@ -33,6 +35,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {predictionConfigError && <p className="config-error">{predictionConfigError}</p>}
       {page === 'settings' ? <SettingsPage /> : <LinesPage />}
       <NavBar page={page} onGo={go} />
     </div>
