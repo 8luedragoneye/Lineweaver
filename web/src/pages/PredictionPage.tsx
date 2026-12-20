@@ -43,6 +43,14 @@ function LineRangeFields({
 }) {
   const [minText, setMinText] = useState(String(range.min))
   const [maxText, setMaxText] = useState(String(range.max))
+  const [seenMin, setSeenMin] = useState(range.min)
+  const [seenMax, setSeenMax] = useState(range.max)
+  if (range.min !== seenMin || range.max !== seenMax) {
+    setSeenMin(range.min)
+    setSeenMax(range.max)
+    setMinText(String(range.min))
+    setMaxText(String(range.max))
+  }
 
   const commit = (nextMin: string, nextMax: string) => {
     if (nextMin.trim() === '' || nextMax.trim() === '') return
@@ -94,6 +102,7 @@ export function PredictionPage() {
   const activeTrackId = usePieceStore((s) => s.activeTrackId)
   const config = usePredictionConfigStore((s) => s.config)
   const setConfig = usePredictionConfigStore((s) => s.setConfig)
+  const resetToDefaults = usePredictionConfigStore((s) => s.resetToDefaults)
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
 
   const inferred = useMemo(
@@ -220,6 +229,9 @@ export function PredictionPage() {
           </button>
           <button type="button" onClick={() => void copyConfig()}>
             Copy
+          </button>
+          <button type="button" onClick={resetToDefaults}>
+            Reset to defaults
           </button>
         </div>
         {copyStatus && <p className="ai-status">{copyStatus}</p>}
