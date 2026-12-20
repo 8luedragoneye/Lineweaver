@@ -371,6 +371,16 @@ button.danger {
   color: var(--danger);
 }
 
+.config-error {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  color: var(--danger);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+
 .nav-bar {
   display: grid;
   grid-template-columns: 1fr auto auto 1fr;
