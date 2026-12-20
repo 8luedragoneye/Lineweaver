@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { pieceLengthBeats, type Note, type Piece } from '../types/piece'
 import { usePieceStore } from '../store/pieceStore'
+import { usePredictionConfigStore } from '../store/predictionConfigStore'
+import { highlightPitches } from '../prediction/highlights'
 import { audioEngine } from '../audio/engine'
 import { MIN_CORD_BEATS, quantizeBeat, sameCord, type Cord } from '../audio/cord'
 
@@ -116,11 +118,13 @@ function paintPitchKeys(
     width: number
     yForPitch: (pitch: number) => number
     hoverPitch: number | null
+    highlightedPitches: ReadonlySet<number>
     clipTop: number
     clipBottom: number
   },
 ) {
-  const { pitchMin, pitchMax, noteH, width, yForPitch, hoverPitch, clipTop, clipBottom } = opts
+  const { pitchMin, pitchMax, noteH, width, yForPitch, hoverPitch, highlightedPitches, clipTop, clipBottom } =
+    opts
   ctx.save()
   ctx.beginPath()
   ctx.rect(0, clipTop, width, Math.max(0, clipBottom - clipTop))
@@ -132,7 +136,22 @@ function paintPitchKeys(
     if (y + noteH < clipTop || y > clipBottom) continue
     const black = isBlackKey(p)
     const hot = p === hoverPitch
-    ctx.fillStyle = black ? (hot ? '#4a3f3a' : '#2c2e33') : hot ? '#fff7ef' : '#e4e6ea'
+    const suggested = highlightedPitches.has(p)
+    ctx.fillStyle = suggested
+      ? black
+        ? hot
+          ? '#d4a017'
+          : '#c49212'
+        : hot
+          ? '#ffe08a'
+          : '#f0c94a'
+      : black
+        ? hot
+          ? '#4a3f3a'
+          : '#2c2e33'
+        : hot
+          ? '#fff7ef'
+          : '#e4e6ea'
     ctx.fillRect(0, y, width, noteH + 0.5)
     if (!black) {
       ctx.fillStyle = '#1a1b1e'
@@ -202,6 +221,11 @@ export function PianoRoll() {
 
   const activeTrackId = usePieceStore((s) => s.activeTrackId)
   const setActiveTrackId = usePieceStore((s) => s.setActiveTrackId)
+  const predictionConfig = usePredictionConfigStore((s) => s.config)
+  const highlighted = useMemo(
+    () => new Set(highlightPitches(piece, activeTrackId, predictionConfig)),
+    [piece, activeTrackId, predictionConfig],
+  )
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rulerRef = useRef<HTMLCanvasElement>(null)
@@ -261,9 +285,14 @@ export function PianoRoll() {
       width: KEY_W,
       yForPitch: (p) => (pitchMax - p) * noteH - scrollTop,
       hoverPitch: hoverPitchRef.current,
+      highlightedPitches: highlighted,
       clipTop: 0,
       clipBottom: viewH,
     })
+    keys.dataset.highlights = [...highlighted]
+      .filter((pitch) => pitch >= pitchMin && pitch <= pitchMax)
+      .sort((a, b) => a - b)
+      .join(',')
   }
 
   const pitchInRange = (pitch: number) => (pitch < pitchMin || pitch > pitchMax ? null : pitch)
@@ -405,6 +434,7 @@ export function PianoRoll() {
       width: KEY_W,
       yForPitch: (p) => HEADER_H + (pitchMax - p) * noteH,
       hoverPitch: null,
+      highlightedPitches: highlighted,
       clipTop: HEADER_H,
       clipBottom: height,
     })
@@ -515,7 +545,7 @@ export function PianoRoll() {
     ctx.lineTo(phx, height)
     ctx.stroke()
     drawKeysRef.current()
-  }, [piece, selected, playheadBeats, isPlaying, cord, cordDraft, width, height, lengthBeats, pitchMin, pitchMax, activeTrackId, pxPerBeat, noteH])
+  }, [piece, selected, playheadBeats, isPlaying, cord, cordDraft, width, height, lengthBeats, pitchMin, pitchMax, activeTrackId, pxPerBeat, noteH, highlighted])
 
   useEffect(() => {
     draw()
@@ -842,6 +872,7 @@ export function PianoRoll() {
           className="piano-keys"
           aria-label="Pitch keyboard"
           title="Click a pitch to hear it"
+          data-highlights=""
           onPointerDown={onKeysDown}
           onPointerMove={onKeysMove}
           onPointerEnter={onKeysMove}
