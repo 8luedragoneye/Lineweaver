@@ -12,6 +12,7 @@ const KEY_W = 44
 const HEADER_H = 40
 const QUANTIZE = 0.25
 const RESIZE_PX = 28
+const PITCH_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
 
 type DragMode = 'move' | 'resize'
 
@@ -55,6 +56,7 @@ type DragState = {
   origPitch: number
   origDuration: number
   moved: boolean
+  soundedPitch: number
 }
 
 function clamp(n: number, min: number, max: number) {
@@ -91,6 +93,58 @@ function followPlayhead(
 
 function quantize(value: number): number {
   return Math.round(value / QUANTIZE) * QUANTIZE
+}
+
+function pitchName(pitch: number): string {
+  const rounded = Math.round(pitch)
+  const pc = ((rounded % 12) + 12) % 12
+  const octave = Math.floor(rounded / 12) - 1
+  return `${PITCH_NAMES[pc]}${octave}`
+}
+
+function isBlackKey(pitch: number): boolean {
+  const pc = ((Math.round(pitch) % 12) + 12) % 12
+  return pc === 1 || pc === 3 || pc === 6 || pc === 8 || pc === 10
+}
+
+function paintPitchKeys(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    pitchMin: number
+    pitchMax: number
+    noteH: number
+    width: number
+    yForPitch: (pitch: number) => number
+    hoverPitch: number | null
+    clipTop: number
+    clipBottom: number
+  },
+) {
+  const { pitchMin, pitchMax, noteH, width, yForPitch, hoverPitch, clipTop, clipBottom } = opts
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, clipTop, width, Math.max(0, clipBottom - clipTop))
+  ctx.clip()
+  ctx.font = '11px ui-monospace, monospace'
+  ctx.textBaseline = 'middle'
+  for (let p = pitchMin; p <= pitchMax; p++) {
+    const y = yForPitch(p)
+    if (y + noteH < clipTop || y > clipBottom) continue
+    const black = isBlackKey(p)
+    const hot = p === hoverPitch
+    ctx.fillStyle = black ? (hot ? '#4a3f3a' : '#2c2e33') : hot ? '#fff7ef' : '#e4e6ea'
+    ctx.fillRect(0, y, width, noteH + 0.5)
+    if (!black) {
+      ctx.fillStyle = '#1a1b1e'
+      ctx.fillText(pitchName(p), 6, y + noteH / 2)
+    }
+    if (hot) {
+      ctx.strokeStyle = '#e07a5f'
+      ctx.lineWidth = 2
+      ctx.strokeRect(1, y + 1, width - 2, Math.max(1, noteH - 2))
+    }
+  }
+  ctx.restore()
 }
 
 function pitchRange(piece: Piece): { min: number; max: number } {
@@ -152,6 +206,12 @@ export function PianoRoll() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rulerRef = useRef<HTMLCanvasElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const keysRef = useRef<HTMLCanvasElement>(null)
+  const tagRef = useRef<HTMLDivElement>(null)
+  const hoverPitchRef = useRef<number | null>(null)
+  const pointerRef = useRef<{ x: number; y: number; source: 'score' | 'keys' } | null>(null)
+  const drawKeysRef = useRef<() => void>(() => {})
   const dragRef = useRef<DragState | null>(null)
   const cordDragRef = useRef<CordDrag | null>(null)
   const followedBeat = useRef<number | null>(null)
@@ -168,6 +228,97 @@ export function PianoRoll() {
   const height = Math.max(viewSize.h, HEADER_H + pitchCount * NOTE_H)
   const pxPerBeat = (width - KEY_W) / lengthBeats
   const noteH = (height - HEADER_H) / pitchCount
+
+  drawKeysRef.current = () => {
+    const stage = stageRef.current
+    const scroll = scrollRef.current
+    const keys = keysRef.current
+    if (!stage || !scroll || !keys) return
+    const viewH = scroll.clientHeight
+    if (viewH < 1) return
+    const dpr = window.devicePixelRatio || 1
+    const bw = Math.max(1, Math.floor(KEY_W * dpr))
+    const bh = Math.max(1, Math.floor(viewH * dpr))
+    if (keys.width !== bw || keys.height !== bh) {
+      keys.width = bw
+      keys.height = bh
+    }
+    const stageRect = stage.getBoundingClientRect()
+    const scrollRect = scroll.getBoundingClientRect()
+    keys.style.width = `${KEY_W}px`
+    keys.style.height = `${viewH}px`
+    keys.style.left = `${scrollRect.left - stageRect.left + scroll.clientLeft}px`
+    keys.style.top = `${scrollRect.top - stageRect.top + scroll.clientTop}px`
+    const kctx = keys.getContext('2d')
+    if (!kctx) return
+    kctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    kctx.clearRect(0, 0, KEY_W, viewH)
+    const scrollTop = scroll.scrollTop
+    paintPitchKeys(kctx, {
+      pitchMin,
+      pitchMax,
+      noteH,
+      width: KEY_W,
+      yForPitch: (p) => (pitchMax - p) * noteH - scrollTop,
+      hoverPitch: hoverPitchRef.current,
+      clipTop: 0,
+      clipBottom: viewH,
+    })
+  }
+
+  const pitchInRange = (pitch: number) => (pitch < pitchMin || pitch > pitchMax ? null : pitch)
+
+  const pitchFromScore = (clientY: number) => {
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    const y = clientY - canvas.getBoundingClientRect().top
+    if (y < HEADER_H) return null
+    return pitchInRange(pitchMax - Math.floor((y - HEADER_H) / noteH))
+  }
+
+  const pitchFromKeys = (clientY: number) => {
+    const keys = keysRef.current
+    const scroll = scrollRef.current
+    if (!keys || !scroll) return null
+    const y = clientY - keys.getBoundingClientRect().top
+    return pitchInRange(pitchMax - Math.floor((scroll.scrollTop + y) / noteH))
+  }
+
+  const hidePitchTag = () => {
+    pointerRef.current = null
+    const tag = tagRef.current
+    if (tag) tag.hidden = true
+    if (hoverPitchRef.current == null) return
+    hoverPitchRef.current = null
+    drawKeysRef.current()
+  }
+
+  const showPitchTag = (
+    clientX: number,
+    clientY: number,
+    pitch: number,
+    source: 'score' | 'keys',
+  ) => {
+    pointerRef.current = { x: clientX, y: clientY, source }
+    const tag = tagRef.current
+    if (tag) {
+      tag.hidden = false
+      tag.textContent = pitchName(pitch)
+      tag.style.left = `${clientX}px`
+      tag.style.top = `${clientY}px`
+    }
+    if (hoverPitchRef.current === pitch) return
+    hoverPitchRef.current = pitch
+    drawKeysRef.current()
+  }
+
+  const refreshPitchTag = () => {
+    const pointer = pointerRef.current
+    if (!pointer) return
+    const pitch = pointer.source === 'keys' ? pitchFromKeys(pointer.y) : pitchFromScore(pointer.y)
+    if (pitch == null) hidePitchTag()
+    else showPitchTag(pointer.x, pointer.y, pitch, pointer.source)
+  }
 
   useEffect(() => {
     const el = scrollRef.current
@@ -245,13 +396,18 @@ export function PianoRoll() {
         ctx.lineTo(width, y)
         ctx.stroke()
       }
-      ctx.fillStyle = '#6b7280'
-      ctx.fillRect(0, y, KEY_W, noteH)
-      if (isC) {
-        ctx.fillStyle = '#c5c9d0'
-        ctx.fillText(`C${Math.floor(p / 12) - 1}`, 4, y + noteH - 2)
-      }
     }
+
+    paintPitchKeys(ctx, {
+      pitchMin,
+      pitchMax,
+      noteH,
+      width: KEY_W,
+      yForPitch: (p) => HEADER_H + (pitchMax - p) * noteH,
+      hoverPitch: null,
+      clipTop: HEADER_H,
+      clipBottom: height,
+    })
 
     // Notes
     for (const track of piece.tracks) {
@@ -358,6 +514,7 @@ export function PianoRoll() {
     ctx.moveTo(phx, 0)
     ctx.lineTo(phx, height)
     ctx.stroke()
+    drawKeysRef.current()
   }, [piece, selected, playheadBeats, isPlaying, cord, cordDraft, width, height, lengthBeats, pitchMin, pitchMax, activeTrackId, pxPerBeat, noteH])
 
   useEffect(() => {
@@ -478,6 +635,7 @@ export function PianoRoll() {
         origPitch: hit.note.pitch,
         origDuration: hit.note.duration,
         moved: false,
+        soundedPitch: hit.note.pitch,
       }
       return
     }
@@ -485,17 +643,24 @@ export function PianoRoll() {
     const trackId = activeTrackId || piece.tracks[0]?.id
     if (!trackId) return
     const id = `n-${Math.random().toString(36).slice(2, 10)}`
+    const pitch = Math.round(pos.pitch)
     addNote(trackId, {
       id,
-      pitch: Math.round(pos.pitch),
+      pitch,
       start: quantize(pos.beat),
       duration: 1,
       velocity: 0.8,
     })
     setSelected({ trackId, noteId: id })
+    audioEngine.previewPitch(pitch)
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
+    if (e.currentTarget === canvasRef.current) {
+      const pitch = pitchFromScore(e.clientY)
+      if (pitch == null) hidePitchTag()
+      else showPitchTag(e.clientX, e.clientY, pitch, 'score')
+    }
     const cordDrag = cordDragRef.current
     if (cordDrag) {
       const dist = Math.hypot(e.clientX - cordDrag.originX, e.clientY - cordDrag.originY)
@@ -550,12 +715,17 @@ export function PianoRoll() {
     if (drag.mode === 'move') {
       const dBeats = quantize(dx / pxPerBeat)
       const dPitch = -Math.round(dy / noteH)
+      const pitch = clamp(drag.origPitch + dPitch, 0, 127)
+      if (pitch !== drag.soundedPitch) {
+        drag.soundedPitch = pitch
+        audioEngine.previewPitch(pitch)
+      }
       updateNote(
         drag.trackId,
         drag.noteId,
         {
           start: Math.max(0, drag.origStart + dBeats),
-          pitch: clamp(drag.origPitch + dPitch, 0, 127),
+          pitch,
         },
         { syncAudio: false },
       )
@@ -605,6 +775,28 @@ export function PianoRoll() {
     return () => window.removeEventListener('keydown', onKey)
   }, [deleteSelected])
 
+  const onKeysDown = (e: React.PointerEvent) => {
+    const pitch = pitchFromKeys(e.clientY)
+    if (pitch == null) return
+    audioEngine.previewPitch(pitch)
+  }
+
+  const onKeysMove = (e: React.PointerEvent) => {
+    const pitch = pitchFromKeys(e.clientY)
+    if (pitch == null) hidePitchTag()
+    else showPitchTag(e.clientX, e.clientY, pitch, 'keys')
+  }
+
+  const onScoreLeave = (e: React.PointerEvent) => {
+    if (e.relatedTarget === keysRef.current) return
+    hidePitchTag()
+  }
+
+  const onKeysLeave = (e: React.PointerEvent) => {
+    if (e.relatedTarget === canvasRef.current) return
+    hidePitchTag()
+  }
+
   return (
     <div className="piano-roll">
       <div className="piano-ruler-view">
@@ -619,27 +811,44 @@ export function PianoRoll() {
           onPointerCancel={onPointerUp}
           onDoubleClick={onRulerDoubleClick}
         />
+        <div className="piano-ruler-corner" style={{ width: KEY_W }} />
       </div>
-      <div
-        className="piano-roll-scroll"
-        ref={scrollRef}
-        onScroll={(e) => {
-          const ruler = rulerRef.current
-          if (ruler) ruler.style.transform = `translateX(${-e.currentTarget.scrollLeft}px)`
-        }}
-      >
+      <div className="piano-stage" ref={stageRef}>
+        <div
+          className="piano-roll-scroll"
+          ref={scrollRef}
+          onScroll={(e) => {
+            const ruler = rulerRef.current
+            if (ruler) ruler.style.transform = `translateX(${-e.currentTarget.scrollLeft}px)`
+            drawKeysRef.current()
+            refreshPitchTag()
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            style={{ marginTop: -HEADER_H }}
+            role="application"
+            aria-label="Score"
+            title="Tap empty to add · drag to move · edge to resize"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onPointerLeave={onScoreLeave}
+          />
+        </div>
         <canvas
-          ref={canvasRef}
-          style={{ marginTop: -HEADER_H }}
-          role="application"
-          aria-label="Score"
-          title="Tap empty to add · drag to move · edge to resize"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          ref={keysRef}
+          className="piano-keys"
+          aria-label="Pitch keyboard"
+          title="Click a pitch to hear it"
+          onPointerDown={onKeysDown}
+          onPointerMove={onKeysMove}
+          onPointerEnter={onKeysMove}
+          onPointerLeave={onKeysLeave}
         />
       </div>
+      <div ref={tagRef} className="pitch-tag" hidden />
     </div>
   )
 }

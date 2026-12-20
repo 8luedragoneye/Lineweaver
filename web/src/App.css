@@ -230,6 +230,46 @@ button.danger {
   overflow: hidden;
 }
 
+.piano-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.piano-keys {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  display: block;
+  width: 44px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.piano-ruler-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: #1a1b1e;
+  z-index: 2;
+  border-right: 1px solid #2f3238;
+}
+
+.pitch-tag {
+  position: fixed;
+  z-index: 30;
+  transform: translate(12px, -22px);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f4f1de;
+  color: #1a1b1e;
+  font: 600 12px ui-monospace, monospace;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
 .piano-ruler-view {
   flex: 0 0 40px;
   height: 40px;
@@ -251,7 +291,7 @@ button.danger {
 }
 
 .piano-roll-scroll {
-  flex: 1;
+  height: 100%;
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);

@@ -169,6 +169,9 @@ class AudioEngine {
   private takeLock = false
   /** Beat whose tones are held until pause. Transport stays stopped. */
   private heldBeat: number | null = null
+  /** Short tone for trying a pitch. Separate from the piece so a drag does not smear. */
+  private preview: Tone.PolySynth<Tone.Synth> | null = null
+  private previewToken = 0
 
   constructor() {
     this.chorus.connect(this.eq)
@@ -415,6 +418,25 @@ class AudioEngine {
     this.watchCordEnd()
   }
 
+  /**
+   * Play one pitch immediately, without writing a note.
+   * The first call starts audio; later calls sound every pitch they are given.
+   */
+  previewPitch(midi: number): void {
+    if (this.disposed || this.takeLock) return
+    const pitch = Math.round(midi)
+    if (pitch < 0 || pitch > 127) return
+    if (!this.connected) {
+      const token = ++this.previewToken
+      void this.ensureStarted().then(() => {
+        if (this.disposed || token !== this.previewToken) return
+        this.playPreview(pitch)
+      })
+      return
+    }
+    this.playPreview(pitch)
+  }
+
   /** Hold these pitches until pause or stop. Replaces whatever was sounding. */
   async holdTones(notes: { pitch: number; velocity: number }[], beat: number): Promise<void> {
     if (this.takeLock) return
@@ -471,6 +493,8 @@ class AudioEngine {
     Tone.getTransport().cancel()
     this.organ?.dispose()
     this.piano?.dispose()
+    this.preview?.dispose()
+    this.preview = null
     this.chorus.dispose()
     this.eq.dispose()
     this.hallSend.dispose()
@@ -481,6 +505,24 @@ class AudioEngine {
     this.master.dispose()
     this.organ = null
     this.piano = null
+  }
+
+  private playPreview(pitch: number): void {
+    const name = Tone.Frequency(pitch, 'midi').toNote()
+    this.ensurePreview().triggerAttackRelease(name, 0.16, Tone.now(), 0.75)
+  }
+
+  private ensurePreview(): Tone.PolySynth<Tone.Synth> {
+    if (this.preview) return this.preview
+    const synth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.008, decay: 0.1, sustain: 0, release: 0.06 },
+    })
+    synth.maxPolyphony = 6
+    synth.volume.value = -8
+    synth.connect(this.master)
+    this.preview = synth
+    return synth
   }
 
   private ensureOrgan(): void {
