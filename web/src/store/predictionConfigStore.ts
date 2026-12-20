@@ -48,6 +48,7 @@ interface PredictionConfigState {
   config: PredictionConfig
   loadError: string | null
   setConfig: (config: PredictionConfig) => void
+  resetToDefaults: () => void
   pruneToCurrentPiece: () => void
 }
 
@@ -58,6 +59,11 @@ export const usePredictionConfigStore = create<PredictionConfigState>((set, get)
   loadError: initial.error,
   setConfig: (config) => {
     const next = dropStaleLineIds(config, currentLineIds())
+    set({ config: next, loadError: null })
+    persist(next)
+  },
+  resetToDefaults: () => {
+    const next = dropStaleLineIds(createDefaultPredictionConfig(), currentLineIds())
     set({ config: next, loadError: null })
     persist(next)
   },
